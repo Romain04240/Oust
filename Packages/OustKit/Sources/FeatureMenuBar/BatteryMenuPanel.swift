@@ -186,8 +186,7 @@ struct BatteryMenuPanel: View {
                     if let relay = device.watchRelay {
                         relayLevel(relay)
                     } else if !device.connected {
-                        Text("settings.battery.offline", bundle: .oust)
-                            .font(Typography.caption).foregroundStyle(.secondary)
+                        DisconnectedBatteryStatus()
                     } else if let parts = device.components {
                         HStack(alignment: .top, spacing: 3) {
                             componentLevel(parts.chargingCase, symbol: "airpods.chargingcase", marker: nil, label: "menubar.battery_case")
@@ -210,7 +209,7 @@ struct BatteryMenuPanel: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52, alignment: .topLeading)
                 .batteryCard()
-                .opacity(device.connected || device.watchRelay != nil ? 1 : 0.5)
+                .saturation(device.connected || device.watchRelay != nil ? 1 : 0)
                 .help(deviceHelp(device))
                 .accessibilityElement(children: .combine)
             }
@@ -588,7 +587,7 @@ private struct BatteryLevelBar: View {
     }
 }
 
-private extension View {
+extension View {
     func batteryCard(tint: Color? = nil, inset: CGFloat = Spacing.small) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.medium)
         return self.padding(inset)
@@ -600,5 +599,13 @@ private extension View {
             }
             .overlay { shape.strokeBorder(tint?.opacity(0.22) ?? Color.primary.opacity(0.09)).allowsHitTesting(false) }
             .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+    }
+}
+
+/// Le statut reste lisible : seule la décoration de la carte est désaturée.
+struct DisconnectedBatteryStatus: View {
+    var body: some View {
+        Text("settings.battery.offline", bundle: .oust)
+            .font(Typography.caption).foregroundStyle(Color.white.opacity(0.85))
     }
 }

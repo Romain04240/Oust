@@ -107,26 +107,35 @@ extension AppModel {
     func invalidateDuplicateResults() {
         duplicateExclusionRevision += 1
         duplicateExclusionBlocked = false
+        revokeDuplicateSearch()
         duplicateProgress.cancel()
         duplicates = .idle
         duplicateGroups = []
         duplicatePreviewRoots = nil
         duplicatesVolumeID = nil
+        duplicateResultVolume = nil
+        duplicateRunningVolume = nil
         similarImages.invalidateExclusionResults()
         let stale = items.values.filter { $0.category == .duplicates || $0.category == .similarImages }.map(\.id)
         remove(stale)
         for id in stale { items.removeValue(forKey: id) }
     }
 
-    func canSearchDuplicates(_ roots: [URL], reader: DuplicateReadSession.Reader) async -> Bool {
-        guard !changingDuplicateExclusions else { return false }
+    // La lecture substituable sert aux scénarios de retard ; la production garde checkStorageIO.
+    func canSearchDuplicates(_ roots: [URL], reader: DuplicateReadSession.Reader, attempt: DuplicateSearchAttempt? = nil, read: (@Sendable () async -> Bool?)? = nil) async -> Bool {
+        guard !changingDuplicateExclusions, attempt.map(isCurrentDuplicateSearch) != false else { return false }
         let revision = duplicateExclusionRevision
         let exclusions = preferences.duplicateExclusions
-        let allowed = await checkStorageIO {
-            defer { withExtendedLifetime(reader) {} }
-            return exclusions.canSearch(roots)
+        let allowed: Bool?
+        if let read { allowed = await read() }
+        else {
+            allowed = await checkStorageIO {
+                defer { withExtendedLifetime(reader) {} }
+                return exclusions.canSearch(roots)
+            }
         }
-        guard !changingDuplicateExclusions, revision == duplicateExclusionRevision, !Task.isCancelled else { return false }
+        guard !changingDuplicateExclusions, revision == duplicateExclusionRevision, !Task.isCancelled,
+              attempt.map(isCurrentDuplicateSearch) != false else { return false }
         guard allowed == true else {
             invalidateDuplicateResults()
             duplicateExclusionBlocked = true

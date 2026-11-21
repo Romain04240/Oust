@@ -23,7 +23,6 @@ public struct OverviewView: View {
             // Le disque analysé se choisit ici, en haut : un disque externe
             // s'analyse comme le disque de démarrage (Romain, 18/10/2026), au
             // lieu d'attendre tout en bas avec un simple « Explorer ».
-            VolumePicker(model: model)
             if let volume = model.analyzedVolume {
                 HeroCard(model: model, volume: volume) { review = model.analysisReview(for: volume) }
                 let phase = model.analysisPhase(for: volume)
@@ -76,18 +75,16 @@ private struct HeroCard: View {
 
     @State private var classification: StorageClassificationSnapshot?
     @State private var classificationVolumeID: String?
+    @State private var animatesClassificationReveal = false
     @State private var showsStorageDetails = false
+    @State private var showsBreakdown = false
+    @State private var opensSystemAfterBreakdown = false
 
     private var displayedClassification: StorageClassificationSnapshot? {
         classificationVolumeID == volume.id ? classification : nil
     }
     private var breakdown: StorageBreakdown { displayedClassification?.breakdown ?? StorageBreakdown() }
     private var parts: [StoragePart] { breakdown.parts(capacity: volume.capacity) }
-    private var gaugeSegments: [DiskGauge.Segment] {
-        parts.filter { $0.category != .free && $0.category != .purgeable }.map {
-            DiskGauge.Segment(id: $0.category.rawValue, value: $0.bytes, color: storageColor($0.category))
-        }
-    }
 
     var body: some View {
         let phase = model.analysisPhase(for: volume)
@@ -96,42 +93,37 @@ private struct HeroCard: View {
             VStack(alignment: .leading, spacing: Spacing.medium) {
                 HStack(spacing: Spacing.small) {
                     Label { Text(verbatim: volume.name) } icon: { Image(systemName: volume.symbol) }
-                        .font(Typography.headline)
-                    if case let .done(date) = phase {
-                        Text(verbatim: L10n.string("overview.rules_collected", Formatters.timestamp(date)))
-                            .font(Typography.caption).foregroundStyle(Palette.onGradientSecondary)
-                    }
+                        .font(Typography.headline).lineLimit(1)
                     Spacer(minLength: Spacing.small)
                     Text(verbatim: L10n.string("disks.available", Formatters.compactBytes(volume.capacity.availableForImportantUsage)))
                         .font(Typography.headline.monospacedDigit())
+                    Button { model.refreshStorageClassification(for: volume) } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("storage.refresh_classification", bundle: .oust))
+                    .help(Text("storage.refresh_classification", bundle: .oust))
+                    .disabled(!model.canRefreshStorageClassification(for: volume))
                     ContextHelpButton(text: L10n.string("storage.explanation") + "\n\n" + L10n.string("overview.auto_help"))
                 }
-                HStack(spacing: Spacing.large) {
-                    VStack(alignment: .leading, spacing: Spacing.small) {
-                        StorageChart(parts: parts, capacity: volume.capacity,
-                                     classificationDate: displayedClassification?.date,
-                                     hasClassification: displayedClassification?.hasClassification == true,
-                                     isLoadingClassification: displayedClassification == nil,
-                                     isRefreshingClassification: model.isRefreshingStorageClassification(for: volume),
-                                     showSystemDetails: { showsStorageDetails = true }, compact: true)
-                        Button { model.refreshStorageClassification(for: volume) } label: {
-                            Label { Text("storage.refresh_classification", bundle: .oust) } icon: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                        }
-                        .buttonStyle(.plain).font(Typography.caption.weight(.semibold))
-                        .disabled(!model.canRefreshStorageClassification(for: volume))
-                    }
-                    .frame(maxWidth: .infinity)
-                    DiskGauge(segments: gaugeSegments, cart: 0, capacity: volume.capacity, beat: model.beat)
-                        .frame(width: 108, height: 108)
+                if case let .done(date) = phase {
+                    Text(verbatim: L10n.string("overview.rules_collected", Formatters.timestamp(date)))
+                        .font(Typography.caption).foregroundStyle(Palette.onGradientSecondary)
                 }
+                StorageChart(parts: parts, capacity: volume.capacity,
+                             classificationDate: displayedClassification?.date,
+                             hasClassification: displayedClassification?.hasClassification == true,
+                             isLoadingClassification: displayedClassification == nil,
+                             isRefreshingClassification: model.isRefreshingStorageClassification(for: volume),
+                             showSystemDetails: { showsStorageDetails = true }, compact: true,
+                             animatesInitialReveal: animatesClassificationReveal)
+                    .id(volume.id)
                 HStack(spacing: Spacing.medium) {
-                    Button { showsStorageDetails = true } label: {
-                        Label { Text("storage.details.open", bundle: .oust) } icon: { Image(systemName: "chart.pie") }
+                    Button { showsBreakdown = true } label: {
+                        Label { Text("storage.breakdown.open", bundle: .oust) } icon: { Image(systemName: "chart.pie") }
                     }
                     .buttonStyle(.plain).font(Typography.caption.weight(.semibold))
-                    .disabled(displayedClassification == nil)
+                    .disabled(displayedClassification?.hasClassification != true)
                     if phase.isRunning {
                         ProgressView().controlSize(.small).tint(.white)
                         Text("overview.analyzing", bundle: .oust).font(Typography.caption)
@@ -171,10 +163,24 @@ private struct HeroCard: View {
         }
         .task(id: StorageChartKey(volume: volume.id, tree: model.storageTreeIdentifier(for: volume),
                                  date: model.storageClassificationDate(for: volume))) {
+            let tree = model.analyzedTree(for: volume)
             let value = await model.storageClassification(for: volume)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, model.analyzedTree(for: volume) === tree else { return }
+            animatesClassificationReveal = value.hasClassification && tree.map {
+                model.claimStorageReveal(for: volume, tree: $0)
+            } == true
             classification = value
             classificationVolumeID = volume.id
+        }
+        .sheet(isPresented: $showsBreakdown, onDismiss: {
+            if opensSystemAfterBreakdown {
+                opensSystemAfterBreakdown = false
+                showsStorageDetails = true
+            }
+        }) {
+            StorageBreakdownDetails(parts: displayedClassification?.hasClassification == true ? parts : [],
+                                    classificationDate: displayedClassification?.date,
+                                    showSystemDetails: { opensSystemAfterBreakdown = true })
         }
         .sheet(isPresented: $showsStorageDetails) {
             StorageDetailsView(model: model, volume: volume, breakdown: breakdown,
@@ -195,6 +201,7 @@ private struct CategoryGrid: View {
     let model: AppModel
     let volume: VolumeDescriptor
     @State private var hovered: AppSection?
+    @State private var availableWidth: CGFloat = 800
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bootTiles: [(ItemCategory, AppSection)] = [
@@ -214,12 +221,31 @@ private struct CategoryGrid: View {
     ]
     private static let alwaysShown: Set<ItemCategory> = [.projectArtifacts, .creative, .systemDownloads, .trash, .duplicates]
 
+    private func duplicateMetric(_ state: OverviewDuplicateState) -> String {
+        switch state {
+        case .notAnalyzed: L10n.string("overview.to_analyze")
+        case .running: L10n.string("overview.analyzing")
+        case .completed(let count): count == 0 ? L10n.string("overview.no_results")
+            : L10n.string("overview.duplicate_groups_count", Formatters.count(count))
+        }
+    }
+
+    private func duplicateStatus(_ state: OverviewDuplicateState) -> LocalizedStringKey {
+        switch state {
+        case .notAnalyzed: "overview.on_demand"
+        case .running: "overview.duplicates_searching"
+        case .completed: "overview.consultation"
+        }
+    }
+
     var body: some View {
         let running = model.analysisPhase(for: volume).isRunning
         let tiles = volume.isBoot ? Self.bootTiles
             : Self.volumeTiles.filter { Self.alwaysShown.contains($0.0) || !model.items(in: [$0.0]).isEmpty }
         let sections = Array(Set(tiles.map { $0.1 })).sorted { $0.rawValue < $1.rawValue }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: Spacing.medium)], spacing: Spacing.medium) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.medium),
+                                 count: availableWidth >= 960 ? 4 : (availableWidth < 456 ? 1 : 2)),
+                  spacing: Spacing.medium) {
             ForEach(sections) { section in
                 let categories = Set(tiles.filter { $0.1 == section }.map { $0.0 })
                 let items = model.items(in: categories)
@@ -228,15 +254,19 @@ private struct CategoryGrid: View {
                         Label { Text(LocalizedStringKey(section.localizationKey), bundle: .oust) } icon: {
                             Image(systemName: section.symbol)
                         }.font(Typography.headline)
+                            .lineLimit(2).frame(height: 44, alignment: .topLeading)
                         if section != .duplicates {
                             Text(verbatim: L10n.string("overview.items_count", Formatters.count(items.count)))
                                 .font(Typography.body.monospacedDigit())
+                        } else {
+                            Text(verbatim: duplicateMetric(model.overviewDuplicateState(for: volume))).font(Typography.body)
                         }
-                        Text(section == .duplicates ? "overview.on_demand" : (running ? "overview.analyzing" : "overview.consultation"), bundle: .oust)
+                        Text(section == .duplicates ? duplicateStatus(model.overviewDuplicateState(for: volume)) : (running ? "overview.analyzing" : "overview.consultation"), bundle: .oust)
                             .font(Typography.caption).foregroundStyle(Palette.onGradientSecondary)
+                            .lineLimit(2).frame(height: 32, alignment: .topLeading)
                     }
                     .foregroundStyle(Palette.onGradient)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
                     .padding(Spacing.large)
                     .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: Radius.large))
                 }
@@ -246,6 +276,7 @@ private struct CategoryGrid: View {
                 .onHover { hovered = $0 ? section : nil }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
     }
 }
 
@@ -295,114 +326,5 @@ private struct AccessBanner: View {
                     .buttonStyle(OnGradientButtonStyle())
             }
         }
-    }
-}
-
-/// Le choix du disque analysé : le disque de démarrage et chaque disque
-/// branché. Une destination Time Machine se montre sans se choisir.
-private struct VolumePicker: View {
-    let model: AppModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if model.volumes.count > 1 {
-            VStack(alignment: .leading, spacing: Spacing.small) {
-                Text("overview.disk_choice", bundle: .oust).font(Typography.headline).foregroundStyle(Palette.onGradient)
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: Spacing.medium) {
-                            ForEach(model.volumes) { volume in
-                                VolumeChip(model: model, volume: volume, isSelected: model.analyzedVolume?.id == volume.id)
-                                    .id(volume.id)
-                            }
-                        }
-                        .padding(.vertical, Spacing.hair)
-                    }
-                    .scrollIndicators(.never)
-                    // Le disque choisi reste entièrement visible.
-                    .onChange(of: model.analyzedVolume?.id) { _, id in
-                        if let id { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id) } }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct VolumeChip: View {
-    let model: AppModel
-    let volume: VolumeDescriptor
-    let isSelected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let timeMachine = model.isTimeMachine(volume)
-        let canAnalyze = model.canAnalyzeVolume(volume)
-        let readOnly = canAnalyze && model.isReadOnly(volume)
-        let analyzed = model.analysisPhase(for: volume)
-        Button { model.selectAnalysisVolume(volume) } label: {
-            HStack(spacing: Spacing.medium) {
-                Image(systemName: timeMachine ? "clock.arrow.circlepath" : volume.symbol)
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: Spacing.hair) {
-                    HStack(spacing: Spacing.tight) {
-                        Text(verbatim: volume.name).font(Typography.headline).lineLimit(1)
-                        if analyzed.isRunning {
-                            ProgressView().controlSize(.mini).tint(.white)
-                        } else if analyzed.hasRun {
-                            Image(systemName: "checkmark.circle.fill").font(Typography.caption)
-                                .accessibilityLabel(Text("overview.disk_analyzed", bundle: .oust))
-                        }
-                    }
-                    Group {
-                        if timeMachine {
-                            Text("overview.disk_time_machine", bundle: .oust)
-                        } else if !canAnalyze {
-                            Text("overview.disk_unverified", bundle: .oust)
-                        } else if readOnly {
-                            Text("overview.disk_read_only", bundle: .oust)
-                        } else {
-                            Text(verbatim: L10n.string("disks.of_total", Formatters.compactBytes(volume.capacity.availableForImportantUsage),
-                                                       Formatters.compactBytes(volume.capacity.total)))
-                                .monospacedDigit()
-                        }
-                    }
-                    .font(Typography.caption)
-                    .lineLimit(1)
-                    Capsule().fill(Color.white.opacity(0.18))
-                        .overlay(alignment: .leading) {
-                            GeometryReader { proxy in
-                                Capsule().fill(Color.white.opacity(0.9))
-                                    .frame(width: proxy.size.width * volume.capacity.occupiedFraction)
-                            }
-                        }
-                        .frame(width: 150, height: 5)
-                }
-            }
-            .foregroundStyle(Palette.onGradient)
-            .padding(.horizontal, Spacing.large)
-            .padding(.vertical, Spacing.medium)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Radius.large, style: .continuous)
-                    .strokeBorder(Color.white.opacity(isSelected ? 0.95 : 0), lineWidth: 2)
-            }
-            .opacity(canAnalyze ? 1 : 0.6)
-            .contentShape(RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canAnalyze)
-        .help(timeMachine ? L10n.string("overview.disk_time_machine_help") : volume.name)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .contextMenu {
-            if canAnalyze {
-                Button {
-                    model.explore(volume)
-                    model.section = .explorer
-                } label: { Text("overview.explore_volume", bundle: .oust) }
-            }
-        }
-        .animation(reduceMotion ? nil : .snappy, value: isSelected)
     }
 }

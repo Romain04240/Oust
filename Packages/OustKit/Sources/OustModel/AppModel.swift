@@ -169,6 +169,12 @@ public final class AppModel {
     public internal(set) var duplicateProgress = DuplicateProgress()
     /// Le disque des doublons montrés.
     public internal(set) var duplicatesVolumeID: String?
+    @ObservationIgnored var duplicateSearchAttempt: DuplicateSearchAttempt?
+    // Port interne : les bancs contrôlent l’ordre des reprises sans remplacer les gardes.
+    @ObservationIgnored var duplicateSearchWillRead: (@MainActor (DuplicateSearchAttempt) async -> Void)?
+    var duplicateRunningVolume: VolumeDescriptor?
+    var duplicateResultVolume: VolumeDescriptor?
+    @ObservationIgnored var storageRevealRecords: [String: StorageRevealRecord] = [:]
     public var duplicatesAsClones = false
     public internal(set) var duplicateExclusionRevision = 0
     public internal(set) var duplicateExclusionBlocked = false
@@ -962,39 +968,36 @@ public final class AppModel {
     // MARK: - Doublons
 
     public func findDuplicates(in roots: [URL]? = nil) async {
-        guard !duplicates.isRunning, roots?.allSatisfy(canAnalyzePath) != false else { return }
+        guard duplicateSearchAttempt == nil, !duplicates.isRunning, roots?.allSatisfy(canAnalyzePath) != false else { return }
         // Sur un autre disque choisi dans la vue d'ensemble : ce disque seul.
         if roots == nil, let volume = analyzedVolume, !volume.isBoot {
             await findDuplicates(on: volume)
             return
         }
-        guard let reader = beginDuplicateRead() else { return }
-        defer {
-            withExtendedLifetime(reader) {}
-            if duplicates.isRunning { duplicates = .idle }
-        }
-        duplicates = .running
-        let progress = DuplicateProgress()
-        duplicateProgress = progress
+        guard let reader = beginDuplicateRead(), let attempt = beginDuplicateSearch(on: bootVolume) else { return }
+        defer { withExtendedLifetime(reader) {}; finishDuplicateSearch(attempt) }
+        let progress = attempt.progress
         var options = DuplicateOptions.standard(home: home)
         if let roots { options.roots = roots }
         options.minimumSize = Int64(preferences.duplicateMinimumMegabytes) * 1_000_000
         options.exclusions = preferences.duplicateExclusions
         let revision = duplicateExclusionRevision
         let requestedRoots = options.roots
-        guard await canSearchDuplicates(requestedRoots, reader: reader), let resolved = await resolveAnalysisRoots(requestedRoots, reader: reader),
-              revision == duplicateExclusionRevision, await canSearchDuplicates(resolved.urls, reader: reader) else { return }
+        await duplicateSearchWillRead?(attempt)
+        guard isCurrentDuplicateSearch(attempt), await canSearchDuplicates(requestedRoots, reader: reader, attempt: attempt), let resolved = await resolveAnalysisRoots(requestedRoots, reader: reader),
+              isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision, await canSearchDuplicates(resolved.urls, reader: reader, attempt: attempt) else { return }
         options.roots = resolved.urls
         options.exclusions.analysisRoots = resolved.directories
         // Les candidats viennent des feuilles de l'arbre partagé, sans
         // reparcourir le dossier personnel.
         let tree = await disk.treeProvider()()
         guard await resolveAnalysisRoots(requestedRoots, reader: reader) == resolved,
-              revision == duplicateExclusionRevision, await canSearchDuplicates(resolved.urls, reader: reader) else { return }
+              isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision, await canSearchDuplicates(resolved.urls, reader: reader, attempt: attempt) else { return }
         let groups = await DuplicateFinder.find(options, tree: tree, progress: progress)
-        guard await resolveAnalysisRoots(requestedRoots, reader: reader) == resolved, revision == duplicateExclusionRevision,
-              await canSearchDuplicates(resolved.urls, reader: reader) else { return }
-        showDuplicates(groups, volume: bootVolume, previewRoots: DuplicatePreviewRoots(requestedRoots, resolved))
+        guard await resolveAnalysisRoots(requestedRoots, reader: reader) == resolved, isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision,
+              await canSearchDuplicates(resolved.urls, reader: reader, attempt: attempt) else { return }
+        guard isCurrentDuplicateSearch(attempt) else { return }
+        showDuplicates(groups, volume: attempt.volume, previewRoots: DuplicatePreviewRoots(requestedRoots, resolved))
     }
 
     /// Les groupes trouvés sur un disque remplacent ceux de ce disque ; ce qui a
@@ -1003,6 +1006,7 @@ public final class AppModel {
         duplicateGroups = groups
         duplicatePreviewRoots = previewRoots
         duplicatesVolumeID = volume?.id
+        duplicateResultVolume = volume
         items = items.filter { entry in
             entry.value.category != .duplicates || !(volume.map { belongs(entry.value, to: $0) } ?? true)
         }

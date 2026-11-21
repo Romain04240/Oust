@@ -30,30 +30,38 @@ struct StorageChart: View {
     var isRefreshingClassification = false
     var showSystemDetails: (() -> Void)?
     var compact = false
+    var animatesInitialReveal = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.medium) {
             GeometryReader { proxy in
-                HStack(spacing: 0) {
-                    ForEach(parts) { part in
-                        Rectangle().fill(storageColor(part.category))
-                            .frame(width: proxy.size.width * Double(part.bytes) / Double(max(1, capacity.total)))
-                            .help(Text(verbatim: L10n.string(part.category.localizationKey) + " · " + Formatters.compactBytes(part.bytes)))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.13))
+                    HStack(spacing: 0) {
+                        ForEach(parts) { part in
+                            Rectangle().fill(storageColor(part.category))
+                                .frame(width: proxy.size.width * Double(part.bytes) / Double(max(1, capacity.total)))
+                                .help(Text(verbatim: L10n.string(part.category.localizationKey) + " · " + Formatters.compactBytes(part.bytes)))
+                        }
                     }
+                    .overlay(alignment: .top) {
+                        LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 10).allowsHitTesting(false)
+                    }
+                    .clipShape(Capsule())
+                    .mask(alignment: .leading) {
+                        Rectangle().scaleEffect(x: hasClassification && (revealed || reduceMotion) ? 1 : 0, y: 1, anchor: .leading)
+                    }
+                    .animation(reduceMotion || !animatesInitialReveal ? nil : .easeOut(duration: 0.55), value: revealed)
+                    .animation(reduceMotion || !revealed ? nil : .easeInOut(duration: 0.3), value: parts.map(\.bytes))
                 }
-                .clipShape(Capsule())
-                .mask(alignment: .leading) {
-                    Rectangle().scaleEffect(x: revealed || reduceMotion ? 1 : 0, y: 1, anchor: .leading)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.55), value: revealed)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: parts.map(\.bytes))
             }
-            .frame(height: 18)
+            .frame(height: 26)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), alignment: .leading)], alignment: .leading,
                       spacing: Spacing.small) {
-                ForEach(compact ? Array(parts.prefix(4)) : parts) { part in
+                ForEach(hasClassification ? (compact ? Array(parts.prefix(4)) : parts) : []) { part in
                     Group {
                         if part.category == .system, let showSystemDetails {
                             Button(action: showSystemDetails) { legend(part) }
@@ -84,7 +92,13 @@ struct StorageChart: View {
                 }
             }
         }
-        .onAppear { revealed = true }
+        .onAppear {
+            // Une classification déjà présente se montre sans rejouer l’analyse.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { revealed = hasClassification }
+        }
+        .onChange(of: hasClassification) { _, qualified in revealed = qualified }
         .onDisappear { revealed = false }
     }
 
@@ -96,5 +110,47 @@ struct StorageChart: View {
             Text(verbatim: Formatters.compactBytes(part.bytes)).monospacedDigit().fontWeight(.semibold)
             if part.category == .system { Image(systemName: "info.circle").imageScale(.small) }
         }
+    }
+}
+
+/// Toutes les catégories restent consultables, indépendamment du détail APFS.
+struct StorageBreakdownDetails: View {
+    let parts: [StoragePart]
+    let classificationDate: Date?
+    var showSystemDetails: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.large) {
+            HStack {
+                Text("storage.breakdown.open", bundle: .oust).font(Typography.headline)
+                Spacer()
+                Button { dismiss() } label: { Text("common.ok", bundle: .oust) }
+                    .keyboardShortcut(.cancelAction)
+            }
+            if let classificationDate {
+                Text(verbatim: L10n.string("storage.based_on_scan", Formatters.timestamp(classificationDate)))
+                    .font(Typography.caption)
+            }
+            ScrollView {
+                VStack(spacing: Spacing.medium) {
+                    ForEach(parts) { part in
+                        HStack {
+                            Circle().fill(storageColor(part.category)).frame(width: 9, height: 9)
+                            Text(verbatim: L10n.string(part.category.localizationKey))
+                            Spacer()
+                            Text(verbatim: Formatters.bytes(part.bytes)).monospacedDigit()
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }.padding(Spacing.small)
+            }.frame(maxHeight: 380)
+            if let showSystemDetails {
+                Button {
+                    showSystemDetails()
+                    dismiss()
+                } label: { Text("storage.details.open", bundle: .oust) }
+            }
+        }.padding(Spacing.large).frame(width: 480)
     }
 }

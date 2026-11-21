@@ -130,39 +130,43 @@ public struct GuidedReviewLauncher: View {
     public var body: some View {
         let session = model.guidedReview
         let paused = session?.stage == .paused
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
                 Button {
                     if let session, paused { model.resumeGuidedReview(token: session.token) }
                     else { model.startGuidedReviewFromSidebar() }
                 } label: {
-                    Label {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 27, weight: .semibold))
+                            .foregroundStyle(Color.cyan)
+                            .frame(width: 36, height: 36)
+                            .accessibilityHidden(true)
                         Text(paused ? "guided_review.resume" : (session == nil ? "guided_review.start" : "guided_review.title"), bundle: .oust)
-                            .font(Typography.body.weight(.semibold))
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } icon: { Image(systemName: "arrow.triangle.branch") }
-                    .frame(height: 36)
+                            .font(Typography.body.weight(.semibold)).lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(OnGradientButtonStyle())
                 .disabled(!paused && !model.canStartGuidedReviewFromSidebar)
-                // This place is reserved even without a session: no width jump.
-                Group {
-                    if let session {
-                        Button { model.endGuidedReview(token: session.token) } label: {
-                            Image(systemName: "xmark.circle")
-                                .frame(width: 24, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("guided_review.close", bundle: .oust))
-                        .help(Text("guided_review.close", bundle: .oust))
-                    } else { Color.clear.frame(width: 24, height: 36).accessibilityHidden(true) }
+                .help(Text("guided_review.safety", bundle: .oust))
+                if let session {
+                    Button { model.endGuidedReview(token: session.token) } label: {
+                        Image(systemName: "xmark.circle").frame(width: 24, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("guided_review.close", bundle: .oust))
                 }
             }
-            Text(LocalizedStringKey(model.guidedReviewAvailability.localizationKey), bundle: .oust)
-                .font(Typography.caption)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28, alignment: .topLeading)
+            Group {
+                if model.guidedReviewAvailability == .ready { Color.clear.accessibilityHidden(true) }
+                else {
+                    Text(LocalizedStringKey(model.guidedReviewAvailability.localizationKey), bundle: .oust)
+                        .font(Typography.caption).lineLimit(2).multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
         }
         .frame(height: 84)
 

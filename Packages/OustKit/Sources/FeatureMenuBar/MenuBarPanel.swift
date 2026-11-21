@@ -11,6 +11,7 @@ public struct MenuBarPanel: View {
     @Bindable var model: AppModel
     @Bindable var navigation: MenuBarNavigation
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init(model: AppModel, navigation: MenuBarNavigation) {
         self.model = model
@@ -43,6 +44,8 @@ public struct MenuBarPanel: View {
         }
         .padding(Spacing.large)
         .frame(width: Self.width)
+        .background { MenuPanelSurface(reduceTransparency: reduceTransparency) }
+        .environment(\.colorScheme, .dark)
         // À chaque ouverture : la veille ne relit que le disque de démarrage
         // (un disque réseau endormi pourrait faire attendre), les autres
         // disques sont relus ici, quand on les regarde.
@@ -393,5 +396,15 @@ private extension View {
             .padding(Spacing.medium)
             .background(.quaternary.opacity(0.5), in: card)
             .overlay { card.strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
+    }
+}
+
+/// Le texte reste opaque : seule la surface amortit l’arrière-plan du popover.
+struct MenuPanelSurface: View {
+    let reduceTransparency: Bool
+    var body: some View {
+        Color(red: 25 / 255, green: 25 / 255, blue: 31 / 255)
+            .opacity(reduceTransparency ? 1 : 0.96)
+            .accessibilityHidden(true)
     }
 }

@@ -38,6 +38,7 @@ struct RootView: View {
             Sidebar(model: model)
                 .searchable(text: $model.searchText, placement: .sidebar, prompt: Text("search.prompt", bundle: .oust))
                 .environment(\.colorScheme, .dark)
+                .background { SectionBackground(model.section) }
                 .background(DarkColumn())
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
         } detail: {
@@ -74,6 +75,10 @@ struct RootView: View {
                 }
             }
         }
+        // Le cadre borné du parcours ne doit pas borner le fond de fenêtre :
+        // sinon le verre natif reprend son fond noir dans le bandeau.
+        .containerBackground(for: .window) { SectionBackground(model.section) }
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .alert(
             Text(verbatim: L10n.string("volume.offer_title", model.offeredVolume?.name ?? "")),
             isPresented: Binding(get: { model.offeredVolume != nil }, set: { if !$0 { model.offeredVolume = nil } }),
@@ -168,6 +173,7 @@ private struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
     }
 
     private func row(_ section: AppSection) -> some View {
@@ -205,7 +211,7 @@ private struct FeedbackTile: View {
             Image(systemName: "ladybug")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
+                .frame(width: 40, height: 40)
                 .background(Palette.linearGradient(for: .history), in: RoundedRectangle(cornerRadius: Radius.small))
         }
         .buttonStyle(.plain)
@@ -338,6 +344,11 @@ private struct BinTile: View {
     let model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var detail: String {
+        model.cart.isEmpty ? L10n.string("sidebar.cart_empty")
+            : L10n.string("sidebar.cart_count", Formatters.count(model.cart.count))
+    }
+
     private var isCurrent: Bool { model.section == .cart && !model.isSearching }
 
     var body: some View {
@@ -351,31 +362,14 @@ private struct BinTile: View {
                     .foregroundStyle(.white)
                     .frame(width: 26, height: 26)
                     .background(Palette.linearGradient(for: .cart), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: Spacing.hair) {
-                    Text(LocalizedStringKey(AppSection.cart.localizationKey), bundle: .oust)
-                        .font(Typography.body.weight(.semibold))
-                    Group {
-                        if model.cart.isEmpty {
-                            Text("sidebar.bin_empty", bundle: .oust)
-                        } else if model.cartOnlySnapshots {
-                            Text(verbatim: L10n.string("cart.snapshot_count", Formatters.count(model.cartSnapshotCount)))
-                        } else if model.cartFreesNothingHere {
-                            // Des fichiers du cloud restés en ligne ne rendent rien ici :
-                            // « — à libérer » se lisait comme une erreur (essai du 18/10/2026).
-                            Text("cart.nothing_on_mac", bundle: .oust)
-                        } else {
-                            Text(verbatim: L10n.string("sidebar.bin_frees", Formatters.compactBytes(model.cartTotal)))
-                                .monospacedDigit()
-                                .contentTransition(.numericText(value: Double(model.cartTotal)))
-                        }
-                    }
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                }
+                Text(LocalizedStringKey(AppSection.cart.localizationKey), bundle: .oust)
+                    .font(Typography.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
+                Text(verbatim: Formatters.count(model.cart.count))
+                    .font(Typography.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .padding(Spacing.small)
+            .padding(.horizontal, Spacing.small)
+            .frame(height: 40)
             .background(Color.white.opacity(isCurrent ? 0.16 : 0.07),
                         in: RoundedRectangle(cornerRadius: Radius.medium, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.medium, style: .continuous)
@@ -383,6 +377,8 @@ private struct BinTile: View {
             .contentShape(RoundedRectangle(cornerRadius: Radius.medium, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(Text(verbatim: detail))
+        .accessibilityLabel(Text(verbatim: detail))
         .animation(reduceMotion ? nil : .snappy, value: model.cartTotal)
     }
 }

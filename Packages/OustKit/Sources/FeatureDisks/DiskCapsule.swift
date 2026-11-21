@@ -127,15 +127,20 @@ struct DiskPastille: View {
     @State private var formatting: FormatTarget?
     @State private var pruning: BackupsTarget?
 
+    private var isSelected: Bool { model.analyzedVolume?.id == volume.id }
+
     private var free: String { L10n.string("disks.free", Formatters.compactBytes(volume.capacity.availableForImportantUsage)) }
 
     var body: some View {
-        Button { showsPanel.toggle() } label: {
+        HStack(spacing: 2) {
+        Button { model.selectAnalysisVolumeFromToolbar(volume) } label: {
             // Sur deux lignes, le nom puis la jauge et l'espace libre : deux fois
             // moins large, de quoi montrer trois ou quatre disques sans que la
             // barre d'outils en range dans « » » (Romain, 18/10/2026).
             HStack(spacing: 7) {
-                Image(systemName: volume.symbol).font(.system(size: 13, weight: .medium))
+                Image(systemName: isSelected ? "checkmark.circle.fill" : volume.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.cyan : Color.primary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: volume.name)
                         .font(.system(size: 12, weight: .semibold))
@@ -161,9 +166,19 @@ struct DiskPastille: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .disabled(!model.canSelectAnalysisVolumeFromToolbar(volume))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: L10n.string("disks.select_analysis", volume.name)))
+        .help(Text(verbatim: L10n.string("disks.select_analysis", volume.name)))
+        Button { showsPanel.toggle() } label: {
+            Image(systemName: "info.circle").frame(width: 28, height: 36)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: L10n.string("disks.named_details", volume.name)))
+        .help(Text(verbatim: L10n.string("disks.named_details", volume.name)))
+        }
         .glassEffect(.regular.interactive(), in: Capsule())
-        .help(Text(verbatim: L10n.string("disks.pastille_help", volume.name, free)))
-        .accessibilityLabel(Text(verbatim: L10n.string("disks.pastille_help", volume.name, free)))
+        .help(Text(verbatim: L10n.string("disks.select_analysis", volume.name)))
         .popover(isPresented: $showsPanel, arrowEdge: .bottom) {
             DiskPanel(model: model, volume: volume, onFormat: { target in
                 showsPanel = false

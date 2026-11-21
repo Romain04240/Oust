@@ -118,6 +118,33 @@ extension AppModel {
         !volume.isBoot && timeMachineMounts.contains(PathNormalizer.normalize(volume.mountURL.standardizedFileURL.path))
     }
 
+    /// Une pastille peut survivre à une publication de montage. Son ancien
+    /// descripteur ne doit pas sélectionner le remplaçant au même chemin.
+    public func canSelectAnalysisVolumeFromToolbar(_ requested: VolumeDescriptor) -> Bool {
+        toolbarAnalysisTarget(requested) != nil
+    }
+
+    @discardableResult
+    public func selectAnalysisVolumeFromToolbar(_ requested: VolumeDescriptor) -> Bool {
+        guard let current = toolbarAnalysisTarget(requested) else { return false }
+        selectAnalysisVolume(current)
+        searchText = ""
+        section = .overview
+        return true
+    }
+
+    private func toolbarAnalysisTarget(_ requested: VolumeDescriptor) -> VolumeDescriptor? {
+        guard !analysis.isRunning, cleaning != .running, !explorer.isRunning,
+              let current = volumes.first(where: { $0.id == requested.id }),
+              let identity = requested.mountIdentity, current.mountIdentity == identity,
+              current.mountURL == requested.mountURL, current.scanRoot == requested.scanRoot,
+              current.isBoot == requested.isBoot, current.isInternal == requested.isInternal,
+              current.isRemovable == requested.isRemovable,
+              !current.isBoot || (!startupReadUnverified && current.isInternal && !current.isRemovable),
+              !isTimeMachine(current), canAnalyzeVolume(current) else { return nil }
+        return current
+    }
+
     public func canAnalyzeVolume(_ volume: VolumeDescriptor) -> Bool {
         if volume.isBoot { return true }
         if isTimeMachine(volume) { return false }
@@ -432,33 +459,28 @@ extension AppModel {
     func findDuplicates(on volume: VolumeDescriptor) async {
         guard canAnalyzeVolume(volume) else { return }
         let roots = [volume.scanRoot]
-        guard let reader = beginDuplicateRead() else { return }
-        defer {
-            withExtendedLifetime(reader) {}
-            if duplicates.isRunning { duplicates = .idle }
-        }
-        duplicates = .running
-        let progress = DuplicateProgress()
-        duplicateProgress = progress
+        guard let reader = beginDuplicateRead(), let attempt = beginDuplicateSearch(on: volume) else { return }
+        defer { withExtendedLifetime(reader) {}; finishDuplicateSearch(attempt) }
+        let progress = attempt.progress
         // À jour : par FSEvents si l'arbre date du branchement, en entier sinon.
         let revision = duplicateExclusionRevision
-        guard await canSearchDuplicates(roots, reader: reader), let resolved = await resolveAnalysisRoots(roots, reader: reader),
-              revision == duplicateExclusionRevision, canAnalyzeVolume(volume) else { return }
+        await duplicateSearchWillRead?(attempt)
+        guard isCurrentDuplicateSearch(attempt), await canSearchDuplicates(roots, reader: reader, attempt: attempt), let resolved = await resolveAnalysisRoots(roots, reader: reader),
+              isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision, canAnalyzeVolume(volume) else { return }
         let tree = await volumeIndexForAnalysis(volume)?.root
-        guard revision == duplicateExclusionRevision, canAnalyzeVolume(volume),
-              await resolveAnalysisRoots(roots, reader: reader) == resolved else { return }
-        guard let tree else {
-            duplicates = .idle
-            return
-        }
+        guard isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision, canAnalyzeVolume(volume),
+              await resolveAnalysisRoots(roots, reader: reader) == resolved,
+              isCurrentDuplicateSearch(attempt) else { return }
+        guard let tree else { return }
         var options = DuplicateOptions(roots: resolved.urls)
         options.minimumSize = Int64(preferences.duplicateMinimumMegabytes) * 1_000_000
         options.exclusions = preferences.duplicateExclusions
         options.exclusions.analysisRoots = resolved.directories
         let groups = await DuplicateFinder.find(options, tree: tree, progress: progress)
         guard await resolveAnalysisRoots(roots, reader: reader) == resolved,
-              revision == duplicateExclusionRevision, canAnalyzeVolume(volume),
-              await canSearchDuplicates(options.roots, reader: reader) else { return }
+              isCurrentDuplicateSearch(attempt), revision == duplicateExclusionRevision, canAnalyzeVolume(volume),
+              await canSearchDuplicates(options.roots, reader: reader, attempt: attempt) else { return }
+        guard isCurrentDuplicateSearch(attempt) else { return }
         showDuplicates(groups, volume: volume, previewRoots: DuplicatePreviewRoots(roots, resolved))
     }
 
@@ -511,11 +533,13 @@ extension AppModel {
         timeMachineMounts.remove(root)
         confirmedOrdinaryMounts.removeValue(forKey: root)
         pendingTimeMachineMounts.remove(root)
+        if duplicateSearchAttempt?.volume?.id == id { revokeDuplicateSearch() }
         if duplicatesVolumeID == id {
             duplicateGroups = []
             duplicatePreviewRoots = nil
             duplicatesVolumeID = nil
-            duplicates = .idle
+            duplicateResultVolume = nil
+            if duplicateSearchAttempt == nil { duplicates = .idle }
         }
     }
 
