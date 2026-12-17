@@ -18,6 +18,10 @@
   <a href="https://github.com/Romain04240/Oust/releases/latest">Download Oust! for macOS</a>
 </p>
 
+**En français :** Oust aide à comprendre ce qui occupe le disque et à consulter l’état de la batterie, sans envoyer l’inventaire de vos fichiers à un serveur.
+
+[Stockage et batterie / Storage and battery](#storage-and-battery-in-the-menu-bar) · [← All projects / Tous les projets](https://github.com/Romain04240)
+
 ## What to expect from 0.3.0
 
 Oust! is still in active development. This release puts inspection, useful diagnostics
